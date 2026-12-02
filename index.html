@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>星光營地 V2.4.1 · Public Demo</title>
+	<style>
+		:root { color-scheme: dark; font-family: "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
+		html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #101423; }
+		canvas { display: block; border: none; outline: none; touch-action: none; }
+		#loading { position: fixed; inset: 0; display: grid; place-items: center; color: #fff0d4;
+			background: radial-gradient(ellipse at top, #283952, #111726 60%); }
+		#loading[hidden] { display: none; }
+		#content { padding: 2.4rem; width: min(29rem, 80vw); border: 1px solid #9d8354;
+			border-radius: 16px; background: #151d2d; box-sizing: border-box; }
+		h1 { margin: 0 0 .35em; font-weight: 650; letter-spacing: .08em; }
+		p { margin: .55em 0; }
+		progress { width: 100%; height: .8rem; accent-color: #e1b66e; }
+		button { margin-top: .9rem; padding: .45em 1em; color: #fff0d4; background: #293853;
+			border: 1px solid #9d8354; border-radius: .35em; font: inherit; cursor: pointer; }
+	</style>
+	<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
+<link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
+
+</head>
+<body>
+	<canvas id="canvas" aria-label="星光營地遊戲畫面" tabindex="0"></canvas>
+	<div id="loading">
+		<section id="content" aria-live="polite">
+			<h1>星光營地</h1>
+			<p>星辰初旅 · Public Demo</p>
+			<progress id="progress" aria-label="載入進度"></progress>
+			<p id="status">準備載入遊戲…</p>
+			<button id="retry" type="button" hidden>重新載入</button>
+		</section>
+	</div>
+	<noscript>此遊戲需要啟用 JavaScript。</noscript>
+	<script src="pack-parts.js"></script>
+	<script src="index.js"></script>
+	<script>
+		"use strict";
+		const config = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":452638720,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+		const engine = new Engine(config);
+		const canvas = document.getElementById("canvas");
+		const loading = document.getElementById("loading");
+		const progress = document.getElementById("progress");
+		const statusText = document.getElementById("status");
+		const retry = document.getElementById("retry");
+		retry.addEventListener("click", () => location.reload());
+
+		window.StarlightSavePicker = {
+			open(callback) {
+				const input = document.createElement("input");
+				input.type = "file";
+				input.accept = ".json,application/json";
+				input.hidden = true;
+				document.body.append(input);
+				input.addEventListener("cancel", () => input.remove(), { once: true });
+				input.addEventListener("change", async () => {
+					const file = input.files[0];
+					input.remove();
+					if (!file || file.size > 9 * 1024 * 1024) {
+						callback(null);
+						return;
+					}
+					try {
+						callback(await file.arrayBuffer());
+					} catch (error) {
+						console.error(error);
+						callback(null);
+					}
+				}, { once: true });
+				input.click();
+			}
+		};
+
+		function showProgress(current, total) {
+			if (total > 0 && current >= 0) {
+				progress.max = total;
+				progress.value = current;
+				statusText.textContent = "載入遊戲 " + Math.round(current / total * 100) + "%";
+			} else {
+				progress.removeAttribute("value");
+			}
+		}
+
+		async function loadPieces(manifest, mainPack) {
+			const file = new Uint8Array(manifest.bytes);
+			let offset = 0;
+			for (const part of manifest.files) {
+				const response = await fetch(part.name);
+				if (!response.ok || !response.body) throw new Error("遊戲資料載入失敗");
+				const stream = response.body.pipeThrough(new DecompressionStream("gzip"));
+				const reader = stream.getReader();
+				let written = 0;
+				for (;;) {
+					const packet = await reader.read();
+					if (packet.done) break;
+					file.set(packet.value, offset);
+					offset += packet.value.byteLength;
+					written += packet.value.byteLength;
+					showProgress(offset, manifest.bytes);
+				}
+				if (written !== part.bytes) throw new Error("遊戲資料不完整");
+			}
+			if (offset !== file.length) throw new Error("遊戲資料長度不符");
+			await engine.preloadFile(file.buffer, mainPack);
+		}
+
+		async function start() {
+			const missing = Engine.getMissingFeatures({ threads: false });
+			if (missing.length) throw new Error("瀏覽器缺少遊戲需要的功能：" + missing.join("、"));
+			const mainPack = config.mainPack || config.executable + ".pck";
+			const manifest = window.StarlightPackParts;
+			if (manifest) {
+				await Promise.all([engine.init(config.executable), loadPieces(manifest, mainPack)]);
+				statusText.textContent = "正在啟動遊戲…";
+				await engine.start({ canvas, args: ["--main-pack", mainPack] });
+			} else {
+				await engine.startGame({ canvas, onProgress: showProgress });
+			}
+			loading.hidden = true;
+			canvas.focus();
+		}
+
+		start().catch(error => {
+			console.error(error);
+			progress.hidden = true;
+			statusText.textContent = error.message || "遊戲啟動失敗。";
+			retry.hidden = false;
+		});
+	</script>
+</body>
+</html>
+
